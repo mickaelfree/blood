@@ -1463,6 +1463,7 @@ priv fn sample_argv_for_flag(verb: str, flag: str) -> Vec<str> {
         return ["new", flag.clone()]
     }
     if verb == "pkg" {
+        if flag == "--catalog" { return ["pkg", "fetch", "--catalog"] }
         if flag == "--branch" { return ["pkg", "add", "http", "--branch", "feat"] }
         if flag == "--name" || flag == "--path" || flag == "--tag" || flag == "--rev" || flag == "--hash" { return ["pkg", "add", "http", flag.clone(), "val"] }
         if flag == "--caps" { return ["pkg", "add", "http", "--caps", "Fs"] }
@@ -2356,6 +2357,8 @@ test "cli_parse: pkg Phase 0.5 subcommands, flags, --frozen refusal, and blood a
 
     assert pa(["pkg", "lock", "--offline"])?.cmd is Command.Pkg { req: PkgRequest.Lock, offline: true }
     assert pa(["pkg", "fetch", "--offline"])?.cmd is Command.Pkg { req: PkgRequest.Fetch, offline: true }
+    assert pa(["pkg", "fetch", "--catalog"])?.cmd is Command.Pkg { req: PkgRequest.FetchCatalog, offline: false }
+    assert pa(["pkg", "fetch", "--catalog", "--offline"])?.cmd is Command.Pkg { req: PkgRequest.FetchCatalog, offline: true }
 
     let h = "blake3:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
     let inv = pa([

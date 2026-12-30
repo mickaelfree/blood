@@ -32,6 +32,7 @@ pub struct PkgUpdateRequest {
 pub enum PkgRequest {
     Lock
     Fetch
+    FetchCatalog
     Add { req: PkgAddRequest }
     Remove { req: PkgRemoveRequest }
     Update { req: PkgUpdateRequest }
@@ -204,6 +205,9 @@ priv fn pkg_is_official_override(canonical_url: str, fetch_url: str) -> bool {
 /// operation-specific `override_why` (preventing leaks of credentials, credential-stripped URLs,
 /// bare hostnames, or `file://` local paths). Otherwise preserve `why` unchanged.
 priv fn pkg_override_fault(canonical_url: str, fetch_url: str, why: str, override_why: str) -> PkgFault {
+    if why.contains("Git tree blob missing from mirror") {
+        return PkgFault { why: why.clone() }
+    }
     if pkg_is_official_override(canonical_url, fetch_url) {
         return PkgFault { why: override_why.clone() }
     }
@@ -568,4 +572,42 @@ pub fn pkg_expected_workspace_sibling(
             .None => .None
         }
     }
+}
+
+/// Fetch every named official package at the compiler's lockstep tag into `cache`.
+/// Used by `blood pkg fetch --catalog` and by tests that pin a subset of names.
+priv fn pkg_fetch_catalog_names(cache: str, names: Vec<str>, offline: bool) -> u64 needs { std.os.Libc } fails { PkgFault } {
+    if names.len() == 0u64 { fail PkgFault { why: "catalog fetch needs at least one package name" } }
+    let pass = PkgCheckouts { offline }
+    defer { pkg_checkouts_drop(pass) }
+    let tag = "v${blood.BLOOD_VERSION}"
+    let want_ref = "refs/tags/$tag"
+    let fetched: u64 = 0u64
+    for name in names {
+        let origin = blood.drive_core.LockedDep {
+            name: name.clone(),
+            url: PKG_OFFICIAL_REPO_URL,
+            ref: want_ref.clone(),
+            rev: want_ref.clone(),
+            hash: "",
+        }
+        let path = pkg_resolve_member_path(mut pass, cache, origin, name, "", true, true)?
+        let dep = blood.drive_core.LockedDep {
+            name: name.clone(),
+            url: PKG_OFFICIAL_REPO_URL,
+            ref: want_ref.clone(),
+            rev: want_ref.clone(),
+            hash: "",
+            path,
+        }
+        let _ = pkg_fetch_in(cache, dep, true, mut pass)?
+        fetched = fetched + 1u64
+    }
+    fetched
+}
+
+priv fn pkg_catalog_names() -> Vec<str> {
+    let names: Vec<str> = []
+    for e in PKG_CATALOG { names.push(e.name.clone()) }
+    names
 }

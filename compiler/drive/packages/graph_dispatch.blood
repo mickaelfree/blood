@@ -676,6 +676,7 @@ priv fn pkg_req_name(req: PkgRequest) -> str {
     match req {
         PkgRequest.Lock => "lock"
         PkgRequest.Fetch => "fetch"
+        PkgRequest.FetchCatalog => "fetch"
         PkgRequest.Add { .. } => "add"
         PkgRequest.Remove { .. } => "remove"
         PkgRequest.Update { .. } => "update"
@@ -1021,6 +1022,32 @@ priv fn exec_pkg_in_with_opts(root_dir: str, req: PkgRequest, frozen: bool, offl
     } }
 }
 
+priv fn exec_pkg_fetch_catalog(start_dir: str, frozen: bool, offline: bool, fmt: blood.diag.RenderFormat) -> blood.diag.Rendered needs { std.os.Libc } {
+    provide { std.sys.SystemFs } { try {
+        if frozen { fail PkgFault { why: "cannot fetch the package catalog with --frozen" } }
+        let disk = blood.drive_core.system_disk()
+        let root = match blood.drive_core.pkg_root_above(mut disk, start_dir) {
+            .Some(value) => value
+            .None => start_dir.clone()
+        }
+        let access: blood.host.CacheAccess = .ReadWrite
+        let cache = pkg_cache_root_for_op(pkg_cli_clean_root(root), access)?
+        let n = pkg_fetch_catalog_names(cache, pkg_catalog_names(), offline)?
+        if fmt is blood.diag.RenderFormat.Json {
+            return blood.diag.Rendered.json(PkgOkJson {
+                ok: true,
+                command: "fetch",
+                frozen,
+                count: n,
+                deps: [],
+            }, 0u8)
+        }
+        blood.diag.Rendered { text: "pkg: fetched $n catalog packages\n", code: 0u8 }
+    } catch {
+        PkgFault { why } => pkg_render_err(PkgRequest.FetchCatalog, frozen, fmt, why)
+    } }
+}
+
 priv fn exec_pkg_in(root_dir: str, req: PkgRequest) -> blood.diag.Rendered needs { std.os.Libc } {
     exec_pkg_in_with(root_dir, req, false, blood.diag.RenderFormat.Tty)
 }
@@ -1034,6 +1061,9 @@ priv fn exec_pkg_from_with(start_dir: str, req: PkgRequest, frozen: bool, fmt: b
 
 priv fn exec_pkg_from_with_opts(start_dir: str, req: PkgRequest, frozen: bool, offline_flag: bool, fmt: blood.diag.RenderFormat) -> blood.diag.Rendered needs { std.os.Libc } {
     let offline = pkg_offline_effective(offline_flag)
+    if req is PkgRequest.FetchCatalog {
+        return exec_pkg_fetch_catalog(start_dir, frozen, offline, fmt)
+    }
     if !(req is (PkgRequest.Lock | PkgRequest.Fetch)) {
         return exec_pkg_cli_from(start_dir, req, frozen, offline, fmt)
     }

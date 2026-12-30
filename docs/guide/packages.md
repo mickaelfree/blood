@@ -53,12 +53,12 @@ blood pkg add ../local-lib # workspace member
 blood pkg remove NAME [--test] [--dry-run] # prunes grants
 blood pkg update [NAME] [--dry-run] [--offline]
 blood pkg lock [--offline]
-blood pkg fetch [--offline]
+blood pkg fetch [--offline] [--catalog]
 blood pkg why NAME
 blood pkg info NAME # package.lock/workspace only
 ```
 
-`add` also takes `--name`, `--test`, `--path`, `--hash`, `--caps`, `--allow-ffi`, `--allow-callback IDENT`, `--dry-run` and `--offline`; a Git URL takes one of `--tag`, `--branch` or `--rev`.
+`add` also takes `--name`, `--test`, `--path`, `--hash`, `--caps`, `--allow-ffi`, `--allow-callback IDENT`, `--dry-run` and `--offline`; a Git URL takes one of `--tag`, `--branch` or `--rev`. `blood pkg fetch --catalog` downloads every first-party catalog package at the compiler's release tag into the package cache, so later `blood pkg add NAME --offline` can run without the network. Official clones are blobless until a package tree is fetched; an incomplete offline cache reports `Git tree blob missing from mirror`.
 
 `.Blood` pins the release tag (`csv@ref`, `--tag`/`--branch`/`--rev` refused). Between releases, pin direct deps to a full lowercase SHA via `.Git { url: "https://github.com/anomalyco/blood.git", rev: "SHA", path: "pkg/http" }` (keeping `caps`/`grants`), then `blood pkg lock`; siblings follow.
 
