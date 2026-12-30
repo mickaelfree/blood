@@ -5038,3 +5038,70 @@ test "pkg cli: add local path infers Dep.name from target Package.name without e
         assert out.code == 1 && out.text.contains("does not resolve to a workspace member")
     }
 }
+
+test "pkg fetch catalog fills a blobless official mirror so later offline adds succeed" {
+    provide { std.os.Libc } {
+        let root = std.os.temp_dir(blood.drive_core.host_temp_dir(), "pcli-catalog-offline")?
+        defer pkg_git_remove_tree(root)
+        let cache = "$root/cache"
+        let old_cache = provide { std.sys.SystemEnv } { std.sys.Env.var("BLOOD_PKG_CACHE") } ?? ""
+        let old_local = provide { std.sys.SystemEnv } { std.sys.Env.var("BLOOD_PKG_ALLOW_LOCAL") } ?? ""
+        let old_off = provide { std.sys.SystemEnv } { std.sys.Env.var("BLOOD_PKG_OFFICIAL_REPO") } ?? ""
+        let old_tc = provide { std.sys.SystemEnv } { std.sys.Env.var("BLOOD_TOOLCHAIN_REPO") } ?? ""
+        blood.drive_core.host_setenv("BLOOD_PKG_CACHE", cache)
+        blood.drive_core.host_setenv("BLOOD_PKG_ALLOW_LOCAL", "1")
+        blood.drive_core.host_setenv("BLOOD_TOOLCHAIN_REPO", "")
+        defer {
+            blood.drive_core.host_setenv("BLOOD_PKG_CACHE", old_cache)
+            blood.drive_core.host_setenv("BLOOD_PKG_ALLOW_LOCAL", old_local)
+            blood.drive_core.host_setenv("BLOOD_PKG_OFFICIAL_REPO", old_off)
+            blood.drive_core.host_setenv("BLOOD_TOOLCHAIN_REPO", old_tc)
+        }
+
+        let mono = "$root/blood-mono"
+        provide { std.sys.SystemFs } {
+            std.sys.Fs.make_dir_all("$mono/pkg/csv")?
+            std.sys.Fs.make_dir_all("$mono/pkg/math")?
+        }
+        pf_write("$mono/workspace.blood", "Workspace { members: [\"pkg/*\"] }\n")
+        pf_write("$mono/pkg/csv/package.blood", "Package { name: \"csv\", version: \"0.1.0\" }\n")
+        pf_write("$mono/pkg/csv/csv.blood", "namespace csv;\npub fn one() -> u64 { 1u64 }\n")
+        pf_write("$mono/pkg/csv/README.md", "csv fixture\n")
+        pf_write("$mono/pkg/math/package.blood", "Package { name: \"math\", version: \"0.1.0\" }\n")
+        pf_write("$mono/pkg/math/math.blood", "namespace math;\npub fn two() -> u64 { 2u64 }\n")
+        pf_write("$mono/pkg/math/README.md", "math fixture\n")
+        let _ = pkg_process("/usr/bin/env", ["git", "init", "-b", "main", "--", mono.clone()])?
+        let _ = pkg_process("/usr/bin/env", ["git", "-C", mono.clone(), "add", "--", "."])?
+        let _ = pkg_process("/usr/bin/env", ["git", "-C", mono.clone(), "-c", "user.name=fixture", "-c", "user.email=fixture@example.test", "commit", "-m", "init"])?
+        let _ = pkg_process("/usr/bin/env", ["git", "-C", mono.clone(), "config", "uploadpack.allowFilter", "true"])?
+        let _ = pkg_process("/usr/bin/env", ["git", "-C", mono.clone(), "config", "uploadpack.allowAnySHA1InWant", "true"])?
+        let tag = "v${blood.BLOOD_VERSION}"
+        pcli_git_tag_head(mono, tag)?
+        blood.drive_core.host_setenv("BLOOD_PKG_OFFICIAL_REPO", "file://$mono")
+
+        let app = "$root/app"
+        provide { std.sys.SystemFs } { std.sys.Fs.make_dir_all(app)? }
+        pf_write("$app/package.blood", "Package {\n    name: \"app\"\n}\n")
+        pf_write("$app/main.blood", "namespace app;\npub fn main() -> u64 { 0u64 }\n")
+
+        let added = exec_pkg_add(app, PkgAddRequest { spec: "csv" }, false, false, blood.diag.RenderFormat.Compact)
+        if added.code != 0u8 { let _ = try std.os.eprint(added.text) }
+        assert added.code == 0u8
+
+        let app2 = "$root/app2"
+        provide { std.sys.SystemFs } { std.sys.Fs.make_dir_all(app2)? }
+        pf_write("$app2/package.blood", "Package {\n    name: \"app2\"\n}\n")
+        pf_write("$app2/main.blood", "namespace app2;\npub fn main() -> u64 { 0u64 }\n")
+        let miss = exec_pkg_add(app2, PkgAddRequest { spec: "math" }, false, true, blood.diag.RenderFormat.Compact)
+        assert miss.code != 0u8
+        assert miss.text.contains("Git tree blob missing from mirror")
+
+        let n = pkg_fetch_catalog_names(cache, ["csv", "math"], false)?
+        assert n == 2u64
+
+        let hit = exec_pkg_add(app2, PkgAddRequest { spec: "math" }, false, true, blood.diag.RenderFormat.Compact)
+        if hit.code != 0u8 { let _ = try std.os.eprint(hit.text) }
+        assert hit.code == 0u8
+        assert pcli_read("$app2/package.blood").contains("Dep { name: \"math\", source: .Blood }")
+    }
+}

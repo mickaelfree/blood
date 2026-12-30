@@ -72,7 +72,7 @@ pub struct VerbSpec {
 
 pub const VERB_SPECS: [VerbSpec; 18] = [
     VerbSpec { kind: CommandVerb.New, verb: "new", args_help: "[PATH] [--name PKG] [--lib | --workspace]", flags: "--name= --lib --workspace", store_policy: StorePolicy.NoStore, stage: blood.drive_core.ProfileStage.StoreCommit, identity: false, accepts_db: false, accepts_store_branch: false, accepts_frozen: false },
-    VerbSpec { kind: CommandVerb.Pkg, verb: "pkg", args_help: "add|remove|update|lock|fetch|why|info|search", flags: "--name= --test --path= --tag= --branch= --rev= --hash= --caps=+ --allow-ffi --allow-callback=+ --dry-run --offline", store_policy: StorePolicy.NoStore, stage: blood.drive_core.ProfileStage.StoreCommit, identity: false, accepts_db: false, accepts_store_branch: false },
+    VerbSpec { kind: CommandVerb.Pkg, verb: "pkg", args_help: "add|remove|update|lock|fetch|why|info|search", flags: "--name= --test --path= --tag= --branch= --rev= --hash= --caps=+ --allow-ffi --allow-callback=+ --dry-run --offline --catalog", store_policy: StorePolicy.NoStore, stage: blood.drive_core.ProfileStage.StoreCommit, identity: false, accepts_db: false, accepts_store_branch: false },
     VerbSpec { kind: CommandVerb.Cache, verb: "cache", args_help: "prune [--max-gb N] [--dry-run]", flags: "--max-gb= --dry-run", store_policy: StorePolicy.NoStore, stage: blood.drive_core.ProfileStage.StoreCommit, identity: false, accepts_store_branch: false },
     VerbSpec { kind: CommandVerb.Toolchain, verb: "toolchain", args_help: "install <ver> | list | default <ver> | use <ver>", flags: "", store_policy: StorePolicy.NoStore, stage: blood.drive_core.ProfileStage.StoreCommit, identity: false, accepts_db: false, accepts_store_branch: false, accepts_frozen: false },
     VerbSpec { kind: CommandVerb.Update, verb: "update", args_help: "[--check] [--offline]", flags: "--check --offline", store_policy: StorePolicy.NoStore, stage: blood.drive_core.ProfileStage.StoreCommit, identity: false, accepts_db: false, accepts_store_branch: false, accepts_frozen: false },
@@ -2778,9 +2778,11 @@ priv fn parse_pkg_command(mut pos: ArgCursor, split: SplitFlags) -> Command fail
         return Command.Pkg { req: PkgRequest.Lock, offline: split.switches.contains("--offline") }
     }
     if sub == "fetch" {
-        pkg_check_allowed_flags(sub, split, ["--offline"])?
+        pkg_check_allowed_flags(sub, split, ["--offline", "--catalog"])?
         expect_done(mut pos, "pkg")?
-        return Command.Pkg { req: PkgRequest.Fetch, offline: split.switches.contains("--offline") }
+        let catalog = split.switches.contains("--catalog")
+        let req: PkgRequest = if catalog { PkgRequest.FetchCatalog } else { PkgRequest.Fetch }
+        return Command.Pkg { req, offline: split.switches.contains("--offline") }
     }
     if sub == "add" {
         pkg_check_allowed_flags(sub, split, ["--name", "--test", "--path", "--tag", "--branch", "--rev", "--hash", "--caps", "--allow-ffi", "--allow-callback", "--dry-run", "--offline"])?

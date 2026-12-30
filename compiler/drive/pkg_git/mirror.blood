@@ -76,10 +76,20 @@ priv fn pkg_git_clone_io_fault(exe: str, url: str, err: std.sys.IoError) -> PkgF
     pkg_git_io_fault(exe, "clone ${pkg_git_display_url(url)}", err)
 }
 
+priv fn pkg_git_looks_like_missing_blob(stderr: str) -> bool {
+    let lower = blood.drive_core.ascii_lower(stderr)
+    lower.contains("lazy fetching disabled")
+        || lower.contains("could not fetch")
+        || lower.contains("missing blob")
+        || lower.contains("bad object")
+}
+
 priv fn pkg_git_nonzero_fault(exe: str, stderr: str, proto: PkgGitProto) -> PkgFault {
     let msg = stderr.trim()
     let base = "$exe: $msg"
-    if (proto is PkgGitProto.Https) && pkg_git_looks_like_auth_error(msg) {
+    if pkg_git_looks_like_missing_blob(msg) {
+        PkgFault { why: "Git tree blob missing from mirror (offline package cache is incomplete)\nhint: run `blood pkg fetch --catalog` or add the package while online, then retry --offline" }
+    } else if (proto is PkgGitProto.Https) && pkg_git_looks_like_auth_error(msg) {
         PkgFault { why: "$base\nhint: check your Git credential.helper (for example `osxkeychain` or `gh auth git-credential`), ~/.netrc, or HTTPS_PROXY/GIT_SSL_CAINFO" }
     } else if (proto is PkgGitProto.Https) && pkg_git_looks_like_redirect_error(msg) {
         PkgFault { why: "$base\nhint: remote redirected; use the final repository URL (for example, add .git)" }
