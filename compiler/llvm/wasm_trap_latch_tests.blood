@@ -98,6 +98,7 @@ priv fn wtl_harness_ir(triple: str, alloc_exports: WtlAllocExports, cstr: WtlCst
     s.push("declare ptr @host_cstr() nounwind\n")
     if has_host_alloc {
         s.push("declare ptr @blood_alloc(i32, i32) nounwind\n")
+        s.push("declare ptr @blood_alloc_zeroed(i32, i32) nounwind\n")
         s.push("declare void @blood_free(ptr, i32) nounwind\n")
         s.push("declare ptr @__blood_last_trap_ptr() nounwind\n")
     }
@@ -135,7 +136,7 @@ priv fn wtl_harness_ir(triple: str, alloc_exports: WtlAllocExports, cstr: WtlCst
     s.push("define ptr @cstr_ptr() \"wasm-export-name\"=\"cstr_ptr\" #0 {\nentry:\n  ret ptr @.wtl_hi\n}\n\n")
     let base_used = "ptr @exp_ok, ptr @exp_clone_trap, ptr @exp_drop_trap, ptr @exp_clone_ovf, ptr @exp_call_host, ptr @exp_call_host_cstr, ptr @raw_trap, ptr @set_main_mode, ptr @read_runs, ptr @read_cstr_calls, ptr @read_latch, ptr @cstr_ptr"
     if has_host_alloc {
-        s.push("@llvm.used = appending global [15 x ptr] [$base_used, ptr @blood_alloc, ptr @blood_free, ptr @__blood_last_trap_ptr], section \"llvm.metadata\"\n\n")
+        s.push("@llvm.used = appending global [16 x ptr] [$base_used, ptr @blood_alloc, ptr @blood_alloc_zeroed, ptr @blood_free, ptr @__blood_last_trap_ptr], section \"llvm.metadata\"\n\n")
     } else {
         s.push("@llvm.used = appending global [12 x ptr] [$base_used], section \"llvm.metadata\"\n\n")
     }
@@ -171,6 +172,7 @@ priv fn wtl_judge_js() -> str {
     s.push("  assert.equal(e.read_runs(), wantRuns, label + ': body did not run');\n")
     s.push("  if (hasAlloc) {\n")
     s.push("    mustTrap(() => e.blood_alloc(16, 16), label + ': blood_alloc');\n")
+    s.push("    mustTrap(() => e.blood_alloc_zeroed(16, 16), label + ': blood_alloc_zeroed');\n")
     s.push("    mustTrap(() => e.blood_free(0, 0), label + ': blood_free');\n")
     s.push("  }\n")
     s.push("}\n")

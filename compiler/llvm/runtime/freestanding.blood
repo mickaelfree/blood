@@ -2,7 +2,7 @@
 ///
 /// Emits a zero-import, zero-libc runtime unit: a 16-byte-granularity boundary-tag segregated-fit
 /// allocator (splitting, bidirectional coalescing, and top-block growth) parameterized by a
-/// `FreestandingPageSource`, host exports (`blood_alloc`, `blood_free`, `__blood_last_trap_ptr`),
+/// `FreestandingPageSource`, host exports (`blood_alloc`, `blood_alloc_zeroed`, `blood_free`, `__blood_last_trap_ptr`),
 /// structured `@__blood_last_trap` diagnostics ending in `@llvm.trap()` (no `@fflush(null)` calls),
 /// freestanding memory/string/math/`RtSys` primitives, and 32-bit-pointer-safe definitions of
 /// `RT_SIGS`. Private IR symbol names keep their `@__blood_wasm_*` spelling to preserve emitted
@@ -172,7 +172,7 @@ priv fn push_freestanding_globals(mut out: str, target: LlvmTarget, mode: RtMode
     push_freestanding_alloc_globals(mut out, pages, rt_tls_model(mode, target))
     out.push("@__blood_last_trap = ${link}global { i32, i32, ptr, i32 } zeroinitializer, align 4\n")
     if host_exports is FreestandingHostExports.Anchored {
-        out.push("@llvm.used = appending global [3 x ptr] [ptr @blood_alloc, ptr @blood_free, ptr @__blood_last_trap_ptr], section \"llvm.metadata\"\n\n")
+        out.push("@llvm.used = appending global [4 x ptr] [ptr @blood_alloc, ptr @blood_alloc_zeroed, ptr @blood_free, ptr @__blood_last_trap_ptr], section \"llvm.metadata\"\n\n")
     } else {
         out.push("\n")
     }
@@ -455,11 +455,12 @@ priv fn freestanding_export_attr(target: LlvmTarget, name: str) -> str {
 
 priv fn push_freestanding_allocator(mut out: str, target: LlvmTarget, link: str, host_exports: FreestandingHostExports, pages: FreestandingPageSource) {
     push_freestanding_alloc_core(mut out, pages)
-    let (h_link, alloc_exp, free_exp, trap_exp): (str, str, str, str) = match host_exports {
-        FreestandingHostExports.Omitted => (link.clone(), "", "", "")
+    let (h_link, alloc_exp, zeroed_exp, free_exp, trap_exp): (str, str, str, str, str) = match host_exports {
+        FreestandingHostExports.Omitted => (link.clone(), "", "", "", "")
         FreestandingHostExports.OnDemand | FreestandingHostExports.Anchored => (
             "",
             freestanding_export_attr(target, "blood_alloc"),
+            freestanding_export_attr(target, "blood_alloc_zeroed"),
             freestanding_export_attr(target, "blood_free"),
             freestanding_export_attr(target, "__blood_last_trap_ptr"),
         )
@@ -468,12 +469,22 @@ priv fn push_freestanding_allocator(mut out: str, target: LlvmTarget, link: str,
         push_ir_fn(mut out, "define ${h_link}ptr @blood_alloc(i32 %size, i32 %align) ${alloc_exp}#0", [
             ("entry", ["call void @__blood_wasm_enter()", "%p = call ptr @__blood_wasm_alloc(i32 %size, i32 %align)", "call void @__blood_wasm_leave()", "ret ptr %p"]),
         ])
+        push_ir_fn(mut out, "define ${h_link}ptr @blood_alloc_zeroed(i32 %size, i32 %align) ${zeroed_exp}#0", [
+            ("entry", ["call void @__blood_wasm_enter()", "%p = call ptr @__blood_wasm_alloc(i32 %size, i32 %align)", "%nil = icmp eq ptr %p, null", "br i1 %nil, label %fail, label %ok"]),
+            ("fail", ["call void @__blood_wasm_leave()", "ret ptr null"]),
+            ("ok", ["call void @llvm.memset.p0.i32(ptr %p, i8 0, i32 %size, i1 false)", "call void @__blood_wasm_leave()", "ret ptr %p"]),
+        ])
         push_ir_fn(mut out, "define ${h_link}void @blood_free(ptr %p, i32 %size) ${free_exp}#0", [
             ("entry", ["call void @__blood_wasm_enter()", "call void @__blood_wasm_free(ptr %p)", "call void @__blood_wasm_leave()", "ret void"]),
         ])
     } else {
         push_ir_fn(mut out, "define ${h_link}ptr @blood_alloc(i32 %size, i32 %align) ${alloc_exp}#0", [
             ("entry", ["%p = tail call ptr @__blood_wasm_alloc(i32 %size, i32 %align)", "ret ptr %p"]),
+        ])
+        push_ir_fn(mut out, "define ${h_link}ptr @blood_alloc_zeroed(i32 %size, i32 %align) ${zeroed_exp}#0", [
+            ("entry", ["%p = call ptr @__blood_wasm_alloc(i32 %size, i32 %align)", "%nil = icmp eq ptr %p, null", "br i1 %nil, label %fail, label %ok"]),
+            ("fail", ["ret ptr null"]),
+            ("ok", ["call void @llvm.memset.p0.i32(ptr %p, i8 0, i32 %size, i1 false)", "ret ptr %p"]),
         ])
         push_ir_fn(mut out, "define ${h_link}void @blood_free(ptr %p, i32 %size) ${free_exp}#0", [
             ("entry", ["tail call void @__blood_wasm_free(ptr %p)", "ret void"]),

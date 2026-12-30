@@ -371,13 +371,25 @@ priv fn wasm_js_judge_script() -> str {
     js.push("    const mod = new WebAssembly.Module(bytes);\n")
     js.push("    if (WebAssembly.Module.imports(mod).length !== 0) throw new Error('unexpected imports');\n")
     js.push("    const inst = new WebAssembly.Instance(mod, {});\n")
-    js.push("    const { memory, blood_alloc, blood_free, __blood_last_trap_ptr, harness_run_all, harness_trigger_trap } = inst.exports;\n")
+    js.push("    const { memory, blood_alloc, blood_alloc_zeroed, blood_free, __blood_last_trap_ptr, harness_run_all, harness_trigger_trap } = inst.exports;\n")
     js.push("    const rc = harness_run_all();\n")
     js.push("    if (rc !== 0) throw new Error('harness_run_all failed at check ' + rc);\n")
     js.push("    const p = blood_alloc(24, 16);\n")
     js.push("    if (!p || (p & 15) !== 0) throw new Error('bad blood_alloc ptr ' + p);\n")
     js.push("    new Uint8Array(memory.buffer, p, 5).set([66, 108, 111, 111, 100]);\n")
     js.push("    blood_free(p, 24);\n")
+    js.push("    const dirty = blood_alloc(24, 16) >>> 0;\n")
+    js.push("    if (dirty !== (p >>> 0)) throw new Error('expected reuse of freed blood_alloc block');\n")
+    js.push("    new Uint8Array(memory.buffer, dirty, 24).fill(0x5a);\n")
+    js.push("    blood_free(dirty, 24);\n")
+    js.push("    const reused = blood_alloc(24, 16) >>> 0;\n")
+    js.push("    if (reused !== dirty) throw new Error('expected blood_alloc reuse');\n")
+    js.push("    if (new Uint8Array(memory.buffer, reused, 24).every((b) => b === 0)) throw new Error('blood_alloc unexpectedly zeroed a reused block');\n")
+    js.push("    blood_free(reused, 24);\n")
+    js.push("    const z = blood_alloc_zeroed(24, 16) >>> 0;\n")
+    js.push("    if (!z || (z & 15) !== 0) throw new Error('bad blood_alloc_zeroed ptr ' + z);\n")
+    js.push("    if (![...new Uint8Array(memory.buffer, z, 24)].every((b) => b === 0)) throw new Error('blood_alloc_zeroed left nonzero bytes');\n")
+    js.push("    blood_free(z, 24);\n")
     js.push("    let trapped = false;\n")
     js.push("    try { harness_trigger_trap(); } catch (e) { trapped = e instanceof WebAssembly.RuntimeError; }\n")
     js.push("    if (!trapped) throw new Error('expected WebAssembly.RuntimeError on trap');\n")
@@ -602,6 +614,7 @@ test "freestanding wasm32 runtime satisfies every RT_SIGS row and rejects invali
     let lib_ir = wasm_rt_input(RtMode.Library).emit_wasm_rt_ir()?
     assert lib_ir.contains("@__blood_export_jmp = hidden thread_local global ptr null")
     assert lib_ir.contains("\"wasm-export-name\"=\"blood_alloc\"")
+    assert lib_ir.contains("\"wasm-export-name\"=\"blood_alloc_zeroed\"")
     assert lib_ir.contains("\"wasm-export-name\"=\"blood_free\"")
     assert lib_ir.contains("\"wasm-export-name\"=\"__blood_last_trap_ptr\"")
 
@@ -615,6 +628,7 @@ test "freestanding wasm32 runtime satisfies every RT_SIGS row and rejects invali
     let on_demand_ir = RtInput { target: "wasm32-unknown-unknown", arena_capacity_bytes: 0, unchecked_bounds: false, mode: RtMode.Library }.emit_wasm_rt_ir()?
     assert !on_demand_ir.contains("@llvm.used")
     assert on_demand_ir.contains("\"wasm-export-name\"=\"blood_alloc\"")
+    assert on_demand_ir.contains("\"wasm-export-name\"=\"blood_alloc_zeroed\"")
     assert on_demand_ir.contains("\"wasm-export-name\"=\"blood_free\"")
     assert on_demand_ir.contains("\"wasm-export-name\"=\"__blood_last_trap_ptr\"")
     assert on_demand_ir.contains("define hidden void @__blood_trap_bounds_check_id(i32 %fn_id, i32 %expr_id)")
@@ -654,6 +668,7 @@ test "clang-23 compiles freestanding wasm32 runtime at -O3 -msimd128 and -O0, an
             assert lib_sum.import_sections == 0
             assert wasm_has_export(lib_sum.clone(), "memory", 2u8)
             assert wasm_has_export(lib_sum.clone(), "blood_alloc", 0u8)
+            assert wasm_has_export(lib_sum.clone(), "blood_alloc_zeroed", 0u8)
             assert wasm_has_export(lib_sum.clone(), "blood_free", 0u8)
             assert wasm_has_export(lib_sum.clone(), "__blood_last_trap_ptr", 0u8)
             assert !wasm_has_export(lib_sum.clone(), "malloc", 0u8)
@@ -697,6 +712,7 @@ test "freestanding wasm32 allocator, RtSys shims, state cells, drops, and trap r
                 assert sum.import_sections == 0
                 assert wasm_has_export(sum.clone(), "memory", 2u8)
                 assert wasm_has_export(sum.clone(), "blood_alloc", 0u8)
+                assert wasm_has_export(sum.clone(), "blood_alloc_zeroed", 0u8)
                 assert wasm_has_export(sum.clone(), "blood_free", 0u8)
                 assert wasm_has_export(sum.clone(), "__blood_last_trap_ptr", 0u8)
                 assert wasm_has_export(sum.clone(), "harness_run_all", 0u8)
@@ -1293,6 +1309,7 @@ test "wasm32 ThinLTO demand-driven exports drop allocator on pure scalar add (< 
         assert add_sum.import_sections == 0
         assert wasm_has_export(add_sum.clone(), "add", 0u8)
         assert !wasm_has_export(add_sum.clone(), "blood_alloc", 0u8)
+        assert !wasm_has_export(add_sum.clone(), "blood_alloc_zeroed", 0u8)
         assert !wasm_has_export(add_sum.clone(), "blood_free", 0u8)
         assert !wasm_has_export(add_sum, "__blood_last_trap_ptr", 0u8)
 
@@ -1397,16 +1414,17 @@ test "wasm32 library export demands follow the wrapper's ABI traps and the body'
     assert abi.contains("call void @__blood_trap_assertion_failed_id(i32 ")
     assert abi.contains("declare hidden void @__blood_trap_assertion_failed_id(i32, i32) cold noreturn noinline nounwind")
     assert std.text.count(abi, "@llvm.used = appending global [") == 1
-    assert abi.contains("@llvm.used = appending global [4 x ptr] [ptr @__blood_last_trap_ptr, ptr @blood_alloc, ptr @blood_free, ptr @wasm_abi_ptr], section \"llvm.metadata\"\n")
+    assert abi.contains("@llvm.used = appending global [5 x ptr] [ptr @__blood_last_trap_ptr, ptr @blood_alloc, ptr @blood_alloc_zeroed, ptr @blood_free, ptr @wasm_abi_ptr], section \"llvm.metadata\"\n")
     assert !abi.contains("ptr @.site_")
     assert !abi.contains("call void @__blood_trap_assertion_failed(ptr ")
 
     // A scalar export that allocates through `RtAlloc` keeps the host's allocator exports alive.
     let alloc = wasm_demand_unit_ir(w.clone(), 1)?
     assert alloc.contains("declare ptr @blood_alloc(i32, i32) nounwind")
+    assert alloc.contains("declare ptr @blood_alloc_zeroed(i32, i32) nounwind")
     assert alloc.contains("declare void @blood_free(ptr, i32) nounwind")
     assert std.text.count(alloc, "@llvm.used = appending global [") == 1
-    assert alloc.contains("@llvm.used = appending global [3 x ptr] [ptr @blood_alloc, ptr @blood_free, ptr @wasm_alloc_scalar], section \"llvm.metadata\"\n")
+    assert alloc.contains("@llvm.used = appending global [4 x ptr] [ptr @blood_alloc, ptr @blood_alloc_zeroed, ptr @blood_free, ptr @wasm_alloc_scalar], section \"llvm.metadata\"\n")
     assert !alloc.contains("__blood_last_trap_ptr")
 
     // A pure scalar export demands neither: still just its own `@llvm.used` entry.

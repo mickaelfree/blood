@@ -923,7 +923,7 @@ test "end-to-end Wasm32 shard, baked ConstBlob, and freestanding runtime compile
             let sum = wasm_parse_binary(wasm_bytes)?
             assert sum.import_sections == 0
             assert wasm_has_export(sum, "memory", 2u8)
-            for exp in ["blood_alloc", "blood_free", "__blood_last_trap_ptr", "wasm_arith", "wasm_sso_probe", "wasm_vec_probe", "wasm_simd_probe", "wasm_sizeof_probe", "wasm_closure_probe", "wasm_const_probe"] {
+            for exp in ["blood_alloc", "blood_alloc_zeroed", "blood_free", "__blood_last_trap_ptr", "wasm_arith", "wasm_sso_probe", "wasm_vec_probe", "wasm_simd_probe", "wasm_sizeof_probe", "wasm_closure_probe", "wasm_const_probe"] {
                 assert wasm_has_export(sum, exp, 0u8)
             }
 

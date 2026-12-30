@@ -58,8 +58,8 @@ pub struct Quad {
 
 - Imports: `extern service` + `ffi.symbols`; `common: Link { ld_flags: ["--allow-undefined"] }` (own pkg).
 - Buffers: `[T]`/`mut [T]`, `Option<Ptr<T>>`/`MutPtr` + `CSize`. JS: `u32` `x >>> 0`, `u64` `BigInt`; refresh views on `memory.grow`.
-- Scratch: `e.blood_alloc(n, 16) >>> 0` (0=fail; unzeroed on reuse), `e.blood_free(p, n)`; run `__wasm_call_ctors()` once if exported.
+- Scratch: `e.blood_alloc(n, 16) >>> 0` (0=fail). `blood_alloc` leaves memory uninitialized; a reused block keeps the previous bytes. Use `e.blood_alloc_zeroed(n, 16) >>> 0` when the host needs a zero-filled block. Free either pointer with `e.blood_free(p, n)`. Run `__wasm_call_ctors()` once if exported.
 - Host `bool`: `0`/`1` (`@export`/`@c_fn`, by-val unpadded 1-leaf record: bit 0; import/cb/scalar `mut bool`: low byte != 0; struct/array/slice in memory: `0`/`1` or trap); narrow ints/tags cut to width.
-- Traps: after a trap, framed exports, `main`, `blood_alloc`/`blood_free` reject re-entry. Discard instance on escaping trap/exception (no Wasm EH: outer host-import throw stays unlatched).
+- Traps: after a trap, framed exports, `main`, `blood_alloc`/`blood_alloc_zeroed`/`blood_free` reject re-entry. Discard instance on escaping trap/exception (no Wasm EH: outer host-import throw stays unlatched).
 
 See also: `blood guide std`, `blood map --sig 'abi.*'`.

@@ -113,7 +113,7 @@ test "a signal_safe @c_fn taking a C record on wasm32 demands no host allocator 
                 assert !ir.contains("@blood_alloc") && !ir.contains("@blood_free") && !ir.contains("@__blood_last_trap_ptr")
             } else {
                 assert std.text.count(ir, "@llvm.used = appending global [") == 1
-                assert ir.contains("ptr @blood_alloc, ptr @blood_free") && ir.contains("section \"llvm.metadata\"")
+                assert ir.contains("ptr @blood_alloc, ptr @blood_alloc_zeroed, ptr @blood_free") && ir.contains("section \"llvm.metadata\"")
             }
         }
     }
